@@ -1,3 +1,59 @@
+# VIctory-NVIDIA-8GB
+
+A fork of [trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)
+(itself built on [VIctory](https://github.com/Marvisak/VIctory), cool_fox and foxhound) for PCs
+with an **8 GB RTX card and about 32 GB of RAM**. The layer's code is upstream's, unchanged; this
+fork adds `PLAY_8GB.cmd`, a launcher with settings that fit such a PC.
+
+**This repository contains no game files, code or assets**, and none of NVIDIA's files. You need
+your own copy of the title.
+
+## About this fork
+
+Measured on one laptop: GeForce RTX 4060 Laptop (8 GB), an 8-core Ryzen, 31 GB of RAM, Windows 11,
+the title's Xbox Series build v1.0.2.1, release build, frame rates over the opening cutscenes.
+
+| | |
+|---|---|
+| Series X profile (upstream's default), 1440p or 1080p scene | out of RAM about 25 s into the world |
+| Ray tracing (`VICTORY_BVH_BUILDER=1`, Series S) | about 3 fps; darker, faces black with lit eyes |
+| **Series S profile** (this launcher) | 12.7 fps in the opening cutscenes, 18-25 fps after them |
+| Same with DLSS Quality | 11.0 fps in the opening cutscenes, a cleaner picture |
+| Same with DLSS frame generation 2x | about 40 frames shown a second after the opening |
+
+### Running it on an 8 GB PC
+
+1. Build, in this folder: `cargo build --release --locked -p victory` (Rust and the MSVC build
+   tools, as under [How to run it](#how-to-run-it) below).
+2. Optional, for DLSS and frame generation: run `Get-NVIDIA-DLSS.cmd` once. It fetches NVIDIA's
+   files (about 70 MB) from NVIDIA's own GitHub; they are never part of this repository. Frame
+   generation also needs an RTX 40 or 50 card and *Hardware-accelerated GPU scheduling* on in
+   Windows (Settings, System, Display, Graphics), then a restart.
+3. Drag your copy's `game_scarlett_master.exe` onto `PLAY_8GB.cmd`, or make a shortcut to
+   `PLAY_8GB.cmd` with that path as its argument. Add `nodlss` for no DLSS.
+4. F1 in the game is the settings menu: SAVE AND RESTART NOW keeps its choices in
+   `victory-settings.txt` and starts the launcher again; PRELOAD SHADERS makes every shader and
+   pipeline ahead (a long wait). Its CONSOLE and SERIES X PICTURE are not used by this launcher.
+
+The log goes to `%LOCALAPPDATA%\victory\logs\play-8gb.err.log`; caches and saves to where
+`victory.toml` says, or upstream's defaults under `%LOCALAPPDATA%\victory`.
+
+### Known issues on such a PC
+
+- No ray tracing: the light that bounces around a room is estimated from what is on screen, so
+  interiors in cutscenes can be very dark (F1, LIGHT ESTIMATE 1 brightens them somewhat), and
+  glossy surfaces show bright blue-white specks where reflections miss.
+- The first visit to a place stutters for a minute or two while its pipelines are made (2.6 to 5
+  fps); after that it runs evenly. PRELOAD SHADERS avoids it, at the cost of a long wait.
+- With DLSS, characters were once drawn black with lit eyes at the start of a shot.
+- Closing the window may not end the title: end `victory.exe` in the Task Manager.
+- More than 2x frame generation needs an RTX 50 card.
+
+---
+
+*The rest of this README is upstream's, as it was at
+[29d8dbf](https://github.com/trustno1-coder/VIctory-NVIDIA/commit/29d8dbf7d9892ceb8bec378a9dbc3c4f2931b745).*
+
 # VIctory on NVIDIA
 
 ## Frame generation: what your card supports
