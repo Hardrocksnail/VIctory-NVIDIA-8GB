@@ -207,7 +207,7 @@ fn shade() -> [f32; 2] {
 }
 
 const SOURCE: &str = r#"
-#define RS "RootConstants(num32BitConstants=12, b0), DescriptorTable(SRV(t0)), DescriptorTable(UAV(u0)), UAV(u1), UAV(u2)"
+#define RS "RootConstants(num32BitConstants=12, b0), DescriptorTable(SRV(t0)), DescriptorTable(UAV(u0)), UAV(u1), UAV(u2), UAV(u3)"
 #define CX 64
 #define CY 36
 #define CELLS (CX * CY)
@@ -226,11 +226,24 @@ Texture2D<float> depth : register(t0);
 RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
 RWStructuredBuffer<float4> points : register(u2);
+// The scene's depth as the diffuse stand-in last read it (`copy_depth`), row by
+// row: the reflections' stand-in reads it there (DEPTH_COPY) where the miss
+// program's own tables hold no depth.
+RWStructuredBuffer<float> depth_copy : register(u3);
 static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
+
+float depth_at(int2 p, float2 size) {
+    int2 q = clamp(p, int2(0, 0), int2(size) - 1);
+#ifdef DEPTH_COPY
+    return depth_copy[q.y * int(size.x) + q.x];
+#else
+    return depth.Load(int3(q, 0));
+#endif
+}
 
 // The point seen at a texel, in metres from the eye (x right, y up, z away).
 float3 seen(int2 p, float2 size) {
-    float d = depth.Load(int3(clamp(p, int2(0, 0), int2(size) - 1), 0));
+    float d = depth_at(p, size);
     float z = min(near / max(d, 1e-7), 1000.0);
     float2 ndc = (float2(p) + 0.5) / size * 2.0 - 1.0;
     return float3(ndc.x * tan_y * size.x / size.y * z, -ndc.y * tan_y * z, z);
@@ -264,6 +277,15 @@ void mean() {
     float4 was = cells[CELLS];
     float3 now = sum / CELLS;
     cells[CELLS] = float4(was.a > 0.0 ? lerp(was.rgb, now, follow) : now, 1.0);
+}
+#endif
+
+#ifdef COPY
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void copy_depth(uint3 at : SV_DispatchThreadID) {
+    if (at.x >= width || at.y >= height) return;
+    depth_copy[at.y * width + at.x] = depth.Load(int3(at.xy, 0));
 }
 #endif
 
@@ -497,6 +519,28 @@ void raise(uint3 at : SV_DispatchThreadID) {
 const CELLS: u64 = 64 * 36;
 const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS) * 16;
 const POINT_BYTES: u64 = 160 * 90 * 48;
+/// The most depth texels the copy for the reflections holds (2560x1440).
+const DEPTH_TEXELS: u64 = 2560 * 1440;
+
+/// `VICTORY_AMBIENT_SPECULAR_DEPTH=copy`: where the miss program's tables hold
+/// no depth (on an RTX 4060 laptop its opaque variant 06bb6e728c7c99bf has a
+/// 1x1 stand-in at (0,1000), in Series S and Series X alike, so the stand-in
+/// for reflections never ran), it reads the scene's depth as the diffuse
+/// stand-in copied it last ([`Role::Resolve`] runs later in a frame than
+/// [`Role::Miss`]: the frame before's). Off by default.
+pub(crate) fn depth_copy_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_AMBIENT_SPECULAR_DEPTH").is_ok_and(|v| v.trim() == "copy"))
+}
+
+/// The size of the depth last copied (width << 32 | height; 0: none yet).
+static COPIED: AtomicU64 = AtomicU64::new(0);
+
+/// The size of the scene's depth copy, once one was made.
+pub(crate) fn copied_depth_size() -> Option<[u32; 2]> {
+    let v = COPIED.load(AtomicOrdering::Relaxed);
+    (depth_copy_on() && v != 0).then_some([(v >> 32) as u32, v as u32])
+}
 
 struct Pass {
     root: ID3D12RootSignature,
@@ -507,8 +551,14 @@ struct Pass {
     raise: ID3D12PipelineState,
     air: ID3D12PipelineState,
     reflect: ID3D12PipelineState,
+    /// The depth copy, and the place, gather and reflect that read it.
+    copy: ID3D12PipelineState,
+    place_copied: ID3D12PipelineState,
+    gather_copied: ID3D12PipelineState,
+    reflect_copied: ID3D12PipelineState,
     cells: ID3D12Resource,
     points: ID3D12Resource,
+    depth_copy: ID3D12Resource,
 }
 // SAFETY: D3D12 objects are free-threaded.
 unsafe impl Send for Pass {}
@@ -539,6 +589,10 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
     let raise = pipeline("RAISE", s!("raise"))?;
     let air = pipeline("AIR", s!("clear_air"))?;
     let reflect = pipeline("REFLECT", s!("reflect_light"))?;
+    let copy = pipeline("COPY", s!("copy_depth"))?;
+    let place_copied = pipeline("PLACE\n#define DEPTH_COPY", s!("place"))?;
+    let gather_copied = pipeline("GATHER\n#define DEPTH_COPY", s!("gather"))?;
+    let reflect_copied = pipeline("REFLECT\n#define DEPTH_COPY", s!("reflect_light"))?;
     let made = |bytes| buffer(bytes).ok_or_else(windows::core::Error::empty);
     Ok(Pass {
         root: root.ok_or_else(windows::core::Error::empty)?,
@@ -549,8 +603,14 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
         raise,
         air,
         reflect,
+        copy,
+        place_copied,
+        gather_copied,
+        reflect_copied,
         cells: made(CELL_BYTES)?,
         points: made(POINT_BYTES)?,
+        // Bound in every pass (the root signature has it); full size only when used.
+        depth_copy: made(if depth_copy_on() { DEPTH_TEXELS * 4 } else { 256 })?,
     })
 }
 
@@ -586,6 +646,9 @@ pub(crate) struct Views {
     pub(crate) slices: u32,
     /// The size of the depth (the image's but for [`Role::Miss`]).
     pub(crate) depth_size: [u32; 2],
+    /// [`Role::Miss`] only: the depth is the copy ([`depth_copy_on`]), not
+    /// `depth`, which is then not read.
+    pub(crate) depth_from_copy: bool,
 }
 
 /// For the line every ten seconds: what the stand-in for reflections did.
@@ -713,6 +776,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     }
     list.keep(&pass.cells);
     list.keep(&pass.points);
+    list.keep(&pass.depth_copy);
     let [strength, radius] = shade();
     let floats = [level, constant, strength, radius, 0.1, 0.45];
     let mut words = [0u32; 12];
@@ -737,6 +801,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
         l.SetComputeRootDescriptorTable(2, views.image);
         l.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
         l.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
+        l.SetComputeRootUnorderedAccessView(5, pass.depth_copy.GetGPUVirtualAddress());
         let run = |pso: &ID3D12PipelineState, x, y, z| {
             l.SetPipelineState(pso);
             l.Dispatch(x, y, z);
@@ -755,13 +820,24 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                     run(&pass.gather, 20, 45, 1);
                 }
                 run(&pass.raise, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
+                // The depth for the next frame's reflections (`depth_copy_on`).
+                let [w, h] = views.depth_size;
+                if depth_copy_on() && w > 0 && h > 0 && u64::from(w) * u64::from(h) <= DEPTH_TEXELS {
+                    run(&pass.copy, w.div_ceil(8), h.div_ceil(8), 1);
+                    COPIED.store(u64::from(w) << 32 | u64::from(h), Ordering::Relaxed);
+                }
             }
             Role::Miss => {
                 // The points afresh, from this frame's depth: the diffuse
                 // stand-in makes them later in the frame.
-                run(&pass.place, 8, 9, 1);
-                run(&pass.gather, 20, 45, 1);
-                run(&pass.reflect, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
+                let (place, gather, reflect) = if views.depth_from_copy {
+                    (&pass.place_copied, &pass.gather_copied, &pass.reflect_copied)
+                } else {
+                    (&pass.place, &pass.gather, &pass.reflect)
+                };
+                run(place, 8, 9, 1);
+                run(gather, 20, 45, 1);
+                run(reflect, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
             }
         }
     }

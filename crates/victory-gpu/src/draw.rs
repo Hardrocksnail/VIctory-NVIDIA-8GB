@@ -3941,6 +3941,34 @@ impl State {
             }),
             Role::Radiance | Role::Air => image,
         };
+        // No depth in the miss program's tables, but the rays' image: the
+        // scene's depth as the diffuse stand-in copied it
+        // (`VICTORY_AMBIENT_SPECULAR_DEPTH=copy`, `crate::ambient::depth_copy_on`),
+        // where it is of the picture's size (twice the image's each way).
+        if role == Role::Miss
+            && depth.is_none()
+            && let Some((of, handle)) = image.as_ref()
+            && let Some(copied) = crate::ambient::copied_depth_size()
+            && of.Format.0 == 26
+            && of.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+            && u64::from(copied[0]).abs_diff(of.Width * 2) <= 1
+            && copied[1].abs_diff(of.Height * 2) <= 1
+        {
+            once!(copied = ?copied, "reflections stand-in: the scene's depth copied by the diffuse stand-in, for a miss program whose tables hold none (VICTORY_AMBIENT_SPECULAR_DEPTH=copy)");
+            let ran = crate::ambient::after(list, role, &Views {
+                image: *handle,
+                // Not read with the copy; any view of this heap.
+                depth: *handle,
+                size: [of.Width as u32, of.Height],
+                slices: u32::from(of.DepthOrArraySize),
+                depth_size: copied,
+                depth_from_copy: true,
+            });
+            if ran {
+                crate::ambient::note_miss(MissNote::Ran(layer));
+            }
+            return ran;
+        }
         let (Some((of, image)), Some((seen, depth))) = (image, depth) else {
             once!(?role, "no stand-in for the indirect light: other tables");
             if role == Role::Miss {
@@ -4014,6 +4042,7 @@ impl State {
             size: [of.Width as u32, of.Height],
             slices: u32::from(of.DepthOrArraySize),
             depth_size: [seen.Width as u32, seen.Height],
+            depth_from_copy: false,
         });
         if ran && role == Role::Miss {
             crate::ambient::note_miss(MissNote::Ran(layer));
