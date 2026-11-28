@@ -1351,8 +1351,8 @@ impl Due {
         static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let Due { mut again, mut fresh } = self;
         // By the number of the write, counted over the run.
-        again.sort_unstable_by(|a, b| b.2.cmp(&a.2));
-        fresh.sort_unstable_by(|a, b| b.2.cmp(&a.2));
+        again.sort_unstable_by_key(|e| std::cmp::Reverse(e.2));
+        fresh.sort_unstable_by_key(|e| std::cmp::Reverse(e.2));
         let count = max.min(again.len() + fresh.len());
         let mut order: Vec<(u32, u64)> = Vec::with_capacity(count);
         let mut known: Vec<Option<Checked>> = Vec::with_capacity(count);
