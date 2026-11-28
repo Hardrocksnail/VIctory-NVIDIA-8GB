@@ -91,6 +91,9 @@ rem early depth test, two passes left out
 set VICTORY_AMBIENT=0.8
 set VICTORY_AMBIENT_AIR=1.5
 set VICTORY_AMBIENT_SPECULAR=1
+rem Reflections that miss take the light estimate along the scene's depth, which the light's
+rem stand-in copies (the title's reflection rays bind no depth on these PCs, Series S and X).
+set VICTORY_AMBIENT_SPECULAR_DEPTH=copy
 set VICTORY_EARLY_DEPTH=1
 set VICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298
 set VICTORY_PIPELINE_BOOK=1
