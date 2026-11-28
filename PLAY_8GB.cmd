@@ -183,6 +183,14 @@ if defined PRELOAD (
   echo Preload finished. Starting the title.
   echo.
 )
+rem The pipelines earlier runs drew with, made before the title (as Project Vice does): seconds
+rem when they are made already, a minute or two after a new build. Without it they are made as
+rem the world starts, while frame generation starts: the three GPU resets seen there on
+rem 2026-11-27/28 came on starts without it, none in 14 world starts with it.
+if not defined PRELOAD (
+  echo Warming up the shaders and pipelines earlier runs drew with...
+  "%~dp0target\release\victory.exe" warm --used
+)
 "%~dp0target\release\victory.exe" run "%GAME%" --console series-s --execute 2> "%LOG%"
 set CODE=%errorlevel%
 if not "%CODE%"=="0" echo The title stopped with code %CODE%. See the log above.
