@@ -108,6 +108,19 @@ set VICTORY_RT_MISS=1
 set VICTORY_EARLY_DEPTH=1
 set VICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298
 set VICTORY_PIPELINE_BOOK=1
+rem Memory, measured 2026-11-28 on this RTX 4060 Laptop (Series S, DLSS Quality, 2x frame
+rem generation, four runs each): the same fps and picture, some 0.6 GB less at the peak in every
+rem run. The card's room kept for render targets is 1600 MB, not 3072: it is given up once the
+rem targets take half of it and have stopped growing for 20 s, and in the Series S profile they
+rem take some 1240 MB, under half of 3072, so it kept 1831 MB from the textures all along
+rem (VI-BR-PORT keeps 1600 MB on 8 GB cards). The others give memory back: compare slots as each
+rem plan lands (Kelvaroq's patch 0023), and skornuta's memory stack, on in the fork's own
+rem launcher since 63b902fe (unused texture slots, old allocators, small buffers packed).
+set VICTORY_CARD_ROOM_FOR_TARGETS_MB=1600
+set VICTORY_RECYCLE_COMPARE_SLOTS=1
+set VICTORY_SLOT_EVICT=1
+set VICTORY_ALLOCATOR_TRIM=1
+set VICTORY_BUDGET_PACK=1
 
 rem DLSS Quality and 2x frame generation unless the F1 menu or nodlss says otherwise.
 set "DLSSMODE=quality"
