@@ -1248,12 +1248,12 @@ impl TextureQueue {
     }
 
     /// Up to `max` slots due at `frame`, each with its write number, in
-    /// the order to serve them:
-    /// - first the ones looked at before (their memory was not mapped, or
-    ///   only part of it): the look is a query, and memory that has
-    ///   arrived since is what the title streamed in last;
-    /// - then the others, the newest write first and the oldest next, in
-    ///   turns: slot order served the low slots of a backlog of
+    /// the order to serve them ([`Due::ordered`]), in turns:
+    /// - the ones looked at before (their memory was not mapped, or only
+    ///   part of it): the look is a query, and memory that has arrived
+    ///   since is what the title streamed in last;
+    /// - and the others, of which the newest write first and the oldest
+    ///   next, in turns: slot order served the low slots of a backlog of
     ///   25,000-40,000 while the textures of the shot on screen waited
     ///   (run 52: 98% of the drawn pixels had no colour texture in the
     ///   first 3D frames).
@@ -1339,24 +1339,47 @@ impl Due {
 
     /// [`Due::order`], and beside it what [`TextureQueue::checked`] said of
     /// each when they were taken.
+    ///
+    /// The slots looked at before and the others take turns (after
+    /// DexNom/VIctory 5f4c3df): served first, a backlog of looks again at
+    /// memory still unmapped or partial took whole passes, while the textures
+    /// newly written for the shot on screen waited, drawn black or grey (10,500
+    /// waiting with 9,139 passed over unmapped, Series S on an RTX 4060 Laptop,
+    /// 2026-11-28). Which kind goes first turns from pass to pass, as a pass cut
+    /// short may serve one slot only; tests start with a look again.
     fn ordered(self, max: usize) -> (Vec<(u32, u64)>, Vec<Option<Checked>>) {
+        static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let Due { mut again, mut fresh } = self;
         // By the number of the write, counted over the run.
         again.sort_unstable_by(|a, b| b.2.cmp(&a.2));
         fresh.sort_unstable_by(|a, b| b.2.cmp(&a.2));
-        let mut order: Vec<(u32, u64)> = again.iter().map(|&(_, index, write, _)| (index, write)).collect();
-        let mut known: Vec<Option<Checked>> = again.iter().map(|a| a.3).collect();
-        let (mut new, mut old) = (0, fresh.len());
-        while new < old && order.len() < max {
-            order.push((fresh[new].1, fresh[new].2));
-            new += 1;
-            if new < old && order.len() < max {
-                old -= 1;
-                order.push((fresh[old].1, fresh[old].2));
+        let count = max.min(again.len() + fresh.len());
+        let mut order: Vec<(u32, u64)> = Vec::with_capacity(count);
+        let mut known: Vec<Option<Checked>> = Vec::with_capacity(count);
+        let mut retry = cfg!(test) || TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) & 1 == 0;
+        let (mut taken, mut new, mut old) = (0, 0, fresh.len());
+        // Of the others, the newest write first and the oldest next, in turns.
+        let mut newest = true;
+        while order.len() < count {
+            if taken < again.len() && (retry || new >= old) {
+                let (_, index, write, checked) = again[taken];
+                order.push((index, write));
+                known.push(checked);
+                taken += 1;
+            } else {
+                let at = if newest {
+                    new += 1;
+                    new - 1
+                } else {
+                    old -= 1;
+                    old
+                };
+                order.push((fresh[at].1, fresh[at].2));
+                known.push(None);
+                newest = !newest;
             }
+            retry = !retry;
         }
-        order.truncate(max);
-        known.resize(order.len(), None);
         (order, known)
     }
 }
