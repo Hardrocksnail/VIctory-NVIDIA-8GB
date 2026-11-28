@@ -58,7 +58,15 @@ set VICTORY_WIDE_BACK=1
 set VICTORY_CARD_REHASH_RUNS=1
 set VICTORY_JOIN_COPIES=1
 set VICTORY_CARD_STEPS=2
-set VICTORY_CARD_AWAKE=1
+rem Measured 2026-11-28 on this RTX 4060 Laptop (Series S, DLSS Quality, 150 s in the world):
+rem these four took the median from 17.0 to 18.6 fps and the lowest free RAM from 0.3 to 0.7 GB.
+rem The card is not kept awake; placed copies keep their order (Vice-Tay: half the submit
+rem thread's work); heaps' records are not checked again (VI-BR-PORT: 44 to 29 ms of preparing
+rem a frame on a 4060 Laptop); small textures in 4 KiB placements, the default (Vice-Tay: some
+rem 3 GB less RAM and VRAM than 64 KiB).
+set VICTORY_CARD_AWAKE=0
+set VICTORY_PLACED_ORDER=1
+set VICTORY_HEAP_RECHECK=0
 set VICTORY_CARD_BUFFERS_MIN_KB=64
 set VICTORY_INDIRECT_WINDOW=1
 set VICTORY_INDIRECT_BATCH=2
@@ -77,7 +85,6 @@ set VICTORY_TEXTURE_STAGE_MS=16
 set VICTORY_LEVELS_ON_DEMAND=0
 set VICTORY_PRELUDE_UPLOADS=1
 set VICTORY_SHOW_NEW_LATER=1
-set VICTORY_POOL_SMALL=0
 set VICTORY_TABLED_REREAD=1
 set VICTORY_QUEUE_HOST_TEXTURES=0
 rem Descriptor heaps' records
@@ -94,6 +101,10 @@ set VICTORY_AMBIENT_SPECULAR=1
 rem Reflections that miss take the light estimate along the scene's depth, which the light's
 rem stand-in copies (the title's reflection rays bind no depth on these PCs, Series S and X).
 set VICTORY_AMBIENT_SPECULAR_DEPTH=copy
+rem Every ray misses, and the passes that only serve rays are left out (VI-BR-PORT): without the
+rem title's ray structures, lights' shadow rays hit leftovers and faces turned black but for the
+rem eyes. Part of the shader translation: the first run after it translates again.
+set VICTORY_RT_MISS=1
 set VICTORY_EARLY_DEPTH=1
 set VICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298
 set VICTORY_PIPELINE_BOOK=1
