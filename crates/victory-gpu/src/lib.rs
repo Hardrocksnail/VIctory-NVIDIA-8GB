@@ -40,6 +40,7 @@ pub mod fence;
 pub mod frame;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod book;
+mod compare_slots;
 #[cfg(windows)]
 mod heap_marks;
 #[cfg(windows)]

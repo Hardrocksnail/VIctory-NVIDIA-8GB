@@ -2421,8 +2421,8 @@ struct CardWork {
     /// Where the pieces that differ are fetched to: PC memory, mapped.
     fetched: Option<(ID3D12Resource, usize, u64)>,
     /// The dwords of `differs` taken by plans whose results were not read
-    /// yet.
-    taken: u32,
+    /// yet ([`crate::compare_slots`]).
+    results: crate::compare_slots::CompareSlots,
     /// Plans made and not done with (`Host::card_done`).
     out: u32,
 }
@@ -4704,7 +4704,12 @@ impl Host {
                 pso,
                 differs: (differs, data as usize, RESULTS),
                 fetched: None,
-                taken: 0,
+                // VICTORY_RECYCLE_COMPARE_SLOTS=1: the slots of each landed
+                // plan free again at once (stellarr-studio/kelvaroq 0023).
+                results: crate::compare_slots::CompareSlots::new(
+                    (RESULTS / 4) as u32,
+                    crate::compare_slots::CompareSlots::recycle_asked(),
+                ),
                 out: 0,
             })
         }
@@ -4884,8 +4889,7 @@ impl Host {
             sends: own.map(send::Own::memory),
         };
         // Each byte once, as the copy-back joins the declared ranges. The
-        // results go behind those of plans still in the air.
-        let mut at = work.taken;
+        // results' slots stay the plan's own until it is done with.
         for (shadow, ranges) in &declared {
             let mut sorted = ranges.clone();
             sorted.sort_unstable();
@@ -4901,25 +4905,22 @@ impl Host {
                 let Some(span) = shadow.card_span(from, to) else {
                     continue;
                 };
-                let compared = twin && u64::from(at + span.pieces) * 4 <= work.differs.2;
+                let slot = if twin { work.results.reserve(span.pieces) } else { None };
                 plan.ranges.push(CardRange {
                     shadow: shadow.clone(),
                     declared: (from, to),
                     span,
-                    at,
-                    compared,
+                    at: slot.unwrap_or(0),
+                    compared: slot.is_some(),
                     picked: false,
                 });
-                if compared {
-                    at += span.pieces;
-                }
             }
         }
         for (shadow, from, len) in looked {
             let twin = shadow.card_sides().is_some_and(|(_, before, _)| before.is_some());
             if let Some(span) = shadow.card_span(*from, from + len)
                 && twin
-                && u64::from(at + span.pieces) * 4 <= work.differs.2
+                && let Some(at) = work.results.reserve(span.pieces)
             {
                 plan.ranges.push(CardRange {
                     shadow: shadow.clone(),
@@ -4929,10 +4930,8 @@ impl Host {
                     compared: true,
                     picked: true,
                 });
-                at += span.pieces;
             }
         }
-        work.taken = at;
         if plan.ranges.iter().any(|r| r.compared) {
             let Some(check) = work.check.pop().or_else(|| self.make_prelude()) else {
                 fail(format_args!("no host list for the compare of host copies in the card's memory"));
@@ -5018,7 +5017,7 @@ impl Host {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
-            .is_some_and(|work| u64::from(work.taken) * 8 > work.differs.2)
+            .is_some_and(|work| work.results.more_than_half_used())
     }
 
     /// The plan's submission has run and its results were read
@@ -5039,11 +5038,18 @@ impl Host {
         for (check, list) in plan.lists {
             if check { work.check.push(list) } else { work.sync.push(list) }
         }
+        // Its results were read: with VICTORY_RECYCLE_COMPARE_SLOTS=1 their
+        // slots are free again at once.
+        for range in &plan.ranges {
+            if range.compared {
+                work.results.release(range.at, range.span.pieces);
+            }
+        }
         work.out = work.out.saturating_sub(1);
         // With the relay other plans may be on the card, their results
-        // not read yet: the area starts again only when none is out.
+        // not read yet: the first-come area starts again only when none is out.
         if !relay() || work.out == 0 {
-            work.taken = 0;
+            work.results.drained();
         }
     }
 
