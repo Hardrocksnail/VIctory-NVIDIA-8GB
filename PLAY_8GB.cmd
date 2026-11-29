@@ -148,6 +148,10 @@ if "%FGX%"=="0" goto dlssdone
 set VICTORY_FRAMEGEN=1
 set "VICTORY_FRAMEGEN_X=%FGX%"
 set VICTORY_TEXTURE_ROOM_PERCENT=80
+rem Reflex's low latency mode off (the default since 2026-11-29; 1 turns it on): nothing here
+rem calls Reflex's sleep, so the mode only made each present wait for the card. Measured on this
+rem RTX 4060 Laptop (Series S, DLSS Quality, 2x): 17.1 -> 19.3 fps rendered, the same picture.
+set VICTORY_REFLEX_MODE=0
 set "FG=on, %FGX%x"
 set "MENUFG=%FGX%"
 :dlssdone

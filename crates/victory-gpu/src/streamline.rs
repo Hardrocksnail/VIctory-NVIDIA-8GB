@@ -931,9 +931,25 @@ pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12CommandQueue> {
             && functions.pcl_set_marker.is_some();
         if have {
             if let Some(reflex) = functions.reflex_set_options {
+                // Reflex's low latency mode: off unless `VICTORY_REFLEX_MODE` asks for it (1 on,
+                // 2 with boost). Frame generation needs Reflex's latency markers, which are sent in
+                // every mode; the mode itself paces a title that calls Reflex's sleep at the start
+                // of its frames, and nothing here calls it. With the mode on, our present waited
+                // for the card (13-15 ms a frame on the thread that prepares submissions), so that
+                // thread and the card took turns. On an RTX 4060 Laptop (Series S, DLSS Quality,
+                // 2x frame generation, 2026-11-29, five runs each): 17.1 fps rendered with it, 19.3
+                // without, the card 83% -> 95% busy, the same picture and 2 frames shown for each
+                // rendered one, and frames sooner on the card (from the title's present to its
+                // present list run: 97 -> 87 ms).
+                let modes = [abi::REFLEX_OFF, abi::REFLEX_LOW_LATENCY, abi::REFLEX_LOW_LATENCY_WITH_BOOST];
+                let mode = std::env::var("VICTORY_REFLEX_MODE")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .filter(|m| modes.contains(m))
+                    .unwrap_or(abi::REFLEX_OFF);
                 let options = abi::ReflexOptions {
                     base: abi::BaseStructure::new(abi::REFLEX_OPTIONS, 1),
-                    mode: abi::REFLEX_LOW_LATENCY,
+                    mode,
                     frame_limit_us: 0,
                     use_markers_to_optimize: false,
                     virtual_key: 0,
@@ -941,7 +957,12 @@ pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12CommandQueue> {
                 };
                 // SAFETY: filled options.
                 let code = unsafe { reflex(&options) };
-                tracing::info!(code, result = abi::result_name(code), "Streamline: Reflex low latency on (needed by frame generation)");
+                tracing::info!(
+                    code,
+                    mode,
+                    result = abi::result_name(code),
+                    "Streamline: Reflex's low latency mode (VICTORY_REFLEX_MODE: 0 off, the default, 1 on, 2 with boost); its latency markers, which frame generation needs, are sent in every mode"
+                );
             }
             queue = proxied_queue(sl, device);
         }
