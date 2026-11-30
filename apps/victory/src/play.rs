@@ -113,6 +113,10 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_SLOT_EVICT", "1"),
     ("VICTORY_ALLOCATOR_TRIM", "1"),
     ("VICTORY_BUDGET_PACK", "1"),
+    // Big card copies compared where written lately (trustno1-coder/VIctory-NVIDIA's lazy compare,
+    // on in its play defaults since 2026-11-30): 17.5 -> 20.2-21.0 fps with frame generation on an
+    // RTX 4060 Laptop, the same picture
+    ("VICTORY_LAZY_COMPARE_MB", "64"),
 ];
 
 /// Path settings a start keeps from its surroundings; every other

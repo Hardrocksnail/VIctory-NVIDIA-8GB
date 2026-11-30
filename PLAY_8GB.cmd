@@ -121,6 +121,11 @@ set VICTORY_RECYCLE_COMPARE_SLOTS=1
 set VICTORY_SLOT_EVICT=1
 set VICTORY_ALLOCATOR_TRIM=1
 set VICTORY_BUDGET_PACK=1
+rem Big copies in the card's memory compared only where written lately, before a send and in a
+rem sweep (trustno1-coder/VIctory-NVIDIA's lazy compare, on in its own launcher since 2026-11-30).
+rem Measured on this RTX 4060 Laptop (Series S, DLSS Quality, 2x frame generation): 17.5 -> 20.2-21.0
+rem fps rendered, 22,000 -> 5,100 pieces compared a frame, the same picture. 0 turns it off.
+set VICTORY_LAZY_COMPARE_MB=64
 
 rem DLSS Quality and 2x frame generation unless the F1 menu or nodlss says otherwise.
 set "DLSSMODE=quality"
