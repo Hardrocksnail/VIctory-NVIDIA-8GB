@@ -135,7 +135,17 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
     let translate = |c: &[u8]| victory_shader::emit::translate(c).map_err(|e| e.to_string());
     let shader = match CACHE.get() {
-        Some(cache) => cached(cache, &build(), container, translate),
+        Some(cache) => {
+            // A program the translation patches keys on its patches too
+            // (`victory_shader::emit::patches`): not its translation from before them.
+            let patches = victory_shader::emit::patches(container);
+            let build = if patches.is_empty() {
+                build()
+            } else {
+                *blake3::hash(&[&build()[..], &patches[..]].concat()).as_bytes()
+            };
+            cached(cache, &build, container, translate)
+        }
         None => translate(container),
     }?;
     // Its static samplers into the list every process makes them from.

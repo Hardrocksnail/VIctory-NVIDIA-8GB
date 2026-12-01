@@ -505,6 +505,33 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
 mod water_light_writers;
 mod water_tile_append;
 
+/// What the translation changes in the console's own code of `container`, as bytes for the
+/// shader cache's key; empty for the programs it leaves as built. The water's tile lists and
+/// tiled light are patched on hosts of 32-lane waves ([`water_tile_append`],
+/// [`water_light_writers`]), so their translations from before the patches, or from a run with
+/// a patch switched off, are not served for them; every other program keeps its cached one.
+pub fn patches(container: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    if lower::host_max_wave() != 32 {
+        return out;
+    }
+    let Ok(c) = Container::parse(container) else {
+        return out;
+    };
+    if c.digest == water_tile_append::CONTAINER_ID {
+        if water_tile_append::on() {
+            out.extend_from_slice(b"water tile append 1;");
+        }
+        if water_tile_append::local_plain() {
+            out.extend_from_slice(b"water local plain 1;");
+        }
+    }
+    if water_light_writers::on() && (c.digest == water_light_writers::TILED || c.digest == water_light_writers::LOCAL_LIGHTS) {
+        out.extend_from_slice(b"water all write 1;");
+    }
+    out
+}
+
 fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {
     let c = Container::parse(container)?;
     let dxil = c
