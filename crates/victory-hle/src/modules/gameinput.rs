@@ -479,6 +479,32 @@ fn now() -> u64 {
     START.elapsed().as_micros() as u64
 }
 
+/// Keys kept from the title until they are let go: those held as the F1
+/// settings menu shuts. The title sees no keys while it is shown, and without
+/// this the next poll gave it the rest of the press that shut it: Esc opened
+/// the title's pause menu (seen with real keys, 2026-12-01).
+struct Withheld {
+    keys: Vec<u8>,
+    /// The settings menu was shown at the last poll.
+    settings_open: bool,
+}
+
+static WITHHELD: Mutex<Withheld> = Mutex::new(Withheld {
+    keys: Vec::new(),
+    settings_open: false,
+});
+
+/// Takes from `keys` those held as the settings menu shut and not let go
+/// since ([`Withheld`]); `settings_open`: it is shown now.
+fn withhold(keys: &mut Vec<KeyState>, settings_open: bool, withheld: &mut Withheld) {
+    if withheld.settings_open && !settings_open {
+        withheld.keys = keys.iter().map(|k| k.virtual_key).collect();
+    }
+    withheld.settings_open = settings_open;
+    withheld.keys.retain(|vk| keys.iter().any(|k| k.virtual_key == *vk));
+    keys.retain(|k| !withheld.keys.contains(&k.virtual_key));
+}
+
 impl Hub {
     fn new(source: Box<dyn Source>, one_pad: bool) -> &'static Hub {
         let hub = Box::into_raw(Box::new(Hub {
@@ -526,11 +552,13 @@ impl Hub {
 
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
-        let (pads, keys, mouse) = {
+        let (pads, mut keys, mouse) = {
             let mut source = lock(&self.source);
             let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             (pads, source.keys(), source.mouse())
         };
+        let settings_open = victory_gpu::SETTINGS_MENU_OPEN.load(Ordering::Relaxed);
+        withhold(&mut keys, settings_open, &mut lock(&WITHHELD));
         let events = self.state().poll(&self.devices, self.one_pad, pads, keys, mouse);
         self.deliver(events);
     }
@@ -1884,6 +1912,25 @@ mod tests {
         assert_eq!(fallback(&[at(0x27, b'S')]), PadState::default());
         // Keys that are no letters are the same on every layout.
         assert_eq!(fallback(&[at(0x1C, 0x0D)]).buttons, A);
+    }
+
+    #[test]
+    fn the_esc_that_shuts_the_settings_menu_is_not_the_titles() {
+        let mut w = Withheld { keys: Vec::new(), settings_open: false };
+        let poll = |w: &mut Withheld, settings, held: &[u8]| {
+            let mut keys: Vec<KeyState> = held.iter().map(|&virtual_key| KeyState { virtual_key, ..Default::default() }).collect();
+            withhold(&mut keys, settings, w);
+            keys.iter().map(|k| k.virtual_key).collect::<Vec<_>>()
+        };
+        // Keys as usual; the menu shown (the title gets none from the host then).
+        assert_eq!(poll(&mut w, false, &[0x1B, b'W']), vec![0x1B, b'W']);
+        assert_eq!(poll(&mut w, true, &[]), Vec::<u8>::new());
+        // Esc shuts it: that press, and W held meanwhile, stay away until let go.
+        assert_eq!(poll(&mut w, false, &[0x1B, b'W']), Vec::<u8>::new());
+        assert_eq!(poll(&mut w, false, &[0x1B, b'W', b'D']), vec![b'D']);
+        assert_eq!(poll(&mut w, false, &[b'W']), Vec::<u8>::new());
+        assert_eq!(poll(&mut w, false, &[]), Vec::<u8>::new());
+        assert_eq!(poll(&mut w, false, &[0x1B, b'W']), vec![0x1B, b'W']);
     }
 
     #[test]
